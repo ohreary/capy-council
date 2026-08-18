@@ -1,0 +1,17 @@
+{
+  "name": "capy",
+  "description": "Capy Council — interview-first autonomous delivery for Claude Code. Interviews you properly (reads the code before asking, offers researched options instead of blanks, challenges your answers), writes a build spec with a cost estimate, waits for your sign-off, then runs Research -> Implement -> Cleanup autonomously across a Haiku/Opus split with a live cost readout.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Viet Pham"
+  },
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "agents",
+    "orchestration",
+    "spec",
+    "interview",
+    "cost"
+  ]
+}

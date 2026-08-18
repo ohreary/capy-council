@@ -1,0 +1,30 @@
+{
+  "name": "capy",
+  "owner": {
+    "name": "Viet Pham"
+  },
+  "metadata": {
+    "description": "Capy — interview-first autonomous build workflows for Claude Code.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "capy",
+      "source": "./plugins/capy",
+      "description": "Capy Council: a real interview that pins down what gets built, a spec you sign off on with a cost estimate attached, then one autonomous multi-model run to delivery.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Viet Pham"
+      },
+      "license": "MIT",
+      "keywords": [
+        "workflow",
+        "agents",
+        "orchestration",
+        "spec",
+        "interview",
+        "cost"
+      ]
+    }
+  ]
+}
