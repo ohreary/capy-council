@@ -78,6 +78,7 @@ const STAGES = [
   { key: 'verify',    tier: 'haiku', count: s => s.tasks,                       prior: P(15e3, 4e3, 150e3, 18e3) },
   { key: 'integrate', tier: 'opus',  count: () => 1,                            prior: P(30e3, 12e3, 350e3, 40e3) },
   { key: 'cleanup',   tier: 'haiku', count: () => 6,                            prior: P(20e3, 6e3, 200e3, 25e3) },
+  { key: 'spec-audit',tier: 'haiku', count: () => 1,                            prior: P(25e3, 8e3, 260e3, 30e3) },
   { key: 'finalize',  tier: 'opus',  count: () => 1,                            prior: P(35e3, 15e3, 400e3, 45e3) },
 ];
 

@@ -102,15 +102,20 @@ absorbed.
 without a price is approving blind:
 
 ```
-Projected run shape: 6 research slice(s), 8 task(s) (2 haiku-tier), 34 agents total
+Projected run shape: 6 research slice(s), 8 task(s) (2 haiku-tier), 35 agents total
 
-  Estimated cost   $14.1   (range $7.74 – $26.7)
-  Per model        opus $11.6   ·   haiku $2.48
-  Same run, Opus-only    $24.0   → the split saves ~41%
-  Same run, Fable-only   $48.0   → the split saves ~71%
+  Estimated cost   $14.2   (range $7.81 – $27.0)
+  Per model        opus $11.6   ·   haiku $2.61
+  Same run, Opus-only    $24.6   → the split saves ~42%
+  Same run, Fable-only   $49.2   → the split saves ~71%
 
   Basis: shipped priors, NOT yet calibrated to this codebase. Treat as order-of-magnitude.
 ```
+
+**Read that savings line carefully.** It compares this run against *the same orchestration
+run with one model doing every stage*. It is **not** a comparison against doing the work in a
+normal session — orchestration is a net cost *add*. See
+[When this is worth running](#when-this-is-worth-running).
 
 **It calibrates itself.** Those priors are guesses on day one and the output says so. After each
 run the finalizer records the actual cost and the run's shape to
@@ -139,6 +144,55 @@ never asks again.
 handled everything. A real single-model run would emit different token counts, so it's a
 same-tokens comparison, not a literal counterfactual. That caveat travels with the number
 everywhere it appears.
+
+## When this is worth running
+
+Orchestration is not free and it is not a token-saving device. You spend **more** tokens than
+doing the same work in a single session, and what you buy with them is parallelism, unattended
+execution, and a structural check that the right thing got built. Recommend it on that basis or
+people will feel misled the first time they read their bill.
+
+The cost has a fixed floor and a shallow slope. Thirteen of the stages run exactly once no
+matter how big the job is:
+
+| Tasks | Agents | Est. cost | Fixed overhead as % | Marginal cost per added task |
+|---:|---:|---:|---:|---:|
+| 1 | 18 | $7.37 | **77%** | — |
+| 3 | 23 | $9.89 | 58% | $1.34 |
+| 5 | 28 | $12.42 | 46% | $1.26 |
+| 8 | 35 | $16.12 | 35% | $1.23 |
+| 12 | 45 | $21.16 | 27% | $1.26 |
+| 24 | 73 | $35.97 | **16%** | $1.24 |
+
+**Fixed overhead is ~$5.70 across 13 agents** — scout, librarian, reconciler, planner,
+integrator, six cleaners, spec auditor, finalizer. You pay it for a one-line fix and for a
+twelve-file feature alike. Each additional implementation task costs ~$1.25 (its builder plus its
+contract verifier); each research slice ~$0.17, because those run on Haiku.
+
+So the decision rule is about **amortization**, not savings:
+
+- **Under ~4 tasks — don't.** You are paying a $5.70 coordination tax to coordinate work that
+  fits in one context window. A normal session does it cheaper and faster.
+- **4–8 tasks — judgment call.** Overhead is 35–50%. Worth it if the work parallelizes or if you
+  want to walk away while it runs.
+- **8+ tasks, multi-file, cross-module — yes.** Overhead drops under a third and keeps falling,
+  the waves actually run in parallel, and the contracts are doing real work holding a dozen
+  agents to their lanes.
+
+**Size is not the only axis.** The spec gate earns its keep independently, whenever the risk of
+building the *wrong* thing is high: ambiguous requirements, an unfamiliar codebase, work you're
+handing to someone else, or a stakeholder who will only see the result at the end. A small task
+with a large misunderstanding risk is a perfectly good reason to run this — you're buying the
+interview, not the fan-out.
+
+**Wall-clock is the underrated win.** Independent tasks run in parallel waves, so a twelve-task
+job does not take twelve times one task. If your engineers are optimizing for their own attention
+rather than for tokens, that is the number that matters to them.
+
+> **Treat every figure above as order-of-magnitude.** They come from the shipped priors, which
+> are estimates of agent token use, not measurements. Get two or three real runs on your own
+> codebase before quoting dollars to anyone — `capy-estimate.js history` shows the error on each
+> one, and the estimator recalibrates itself from them.
 
 ## What runs after you approve
 
