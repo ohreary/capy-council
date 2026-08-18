@@ -233,6 +233,22 @@ agents report those in `specConflicts`, the reconciler consolidates them, the pl
 ADR for every deviation, and they surface in the handoff. The spec doesn't get silently worked
 around.
 
+### If a run dies
+
+The harness's own `resumeFromRunId` cache is **same-session only** — a crashed terminal or a
+reboot puts it out of reach. So capy recovers from disk instead: every research agent writes its
+findings to `kb/` as it goes, and a relaunch that finds a complete `kb/research/index.md` skips
+scout, librarian, the whole research fan-out and the reconciler, handing the planner the knowledge
+base off disk.
+
+That's the difference between resumable in theory and resumable when it matters. Research is
+roughly a quarter of a run's cost; losing a session shouldn't mean buying it twice.
+
+```
+node capy-estimate.js estimate --slices 8 --tasks 8                  # $16.4, 37 agents
+node capy-estimate.js estimate --slices 8 --tasks 8 --reuse-research # $13.4, 26 agents
+```
+
 ## Where things live
 
 State never touches your repo:

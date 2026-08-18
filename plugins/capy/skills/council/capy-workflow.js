@@ -66,6 +66,23 @@ const ESTIMATOR = ARGS?.estimator || ''
 const ESTIMATED = Number(ARGS?.estimatedBlended) || 0
 
 // ---------------------------------------------------------------------------
+// RESEARCH REUSE — crash recovery that survives a dead session.
+//
+// The harness's own resumeFromRunId cache is same-session only, so a run whose
+// session ended cannot reach it. But every research agent writes its findings
+// to kb/ on disk, and disk outlives sessions. When the skill sees a previous
+// run that got through reconciliation, it passes reuseResearch:true and this
+// run skips scout, librarian, the research fan-out, and the reconciler
+// entirely — the planner reads the knowledge base from disk instead, which it
+// already does as step 1 of its own prompt.
+//
+// This is the difference between resumable-in-theory and resumable-when-it-
+// actually-matters: the research phase is ~25% of a run's cost, and losing a
+// session should not cost it twice.
+// ---------------------------------------------------------------------------
+const REUSE_RESEARCH = ARGS?.reuseResearch === true || ARGS?.reuseResearch === 'true'
+
+// ---------------------------------------------------------------------------
 // EFFORT LADDER (locked policy)
 // Every tier runs at an explicit effort. We set effort per agent() call here,
 // so a session-wide ultracode/xhigh setting never leaks in and inflates the
@@ -155,6 +172,10 @@ ${SPEC}
 // ===========================================================================
 phase('Research')
 
+if (REUSE_RESEARCH) {
+  log('Reusing the knowledge base already on disk — skipping scout, librarian, research fan-out, and reconciler. The planner reads kb/ directly.')
+}
+
 const SCOUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -181,8 +202,8 @@ const SCOUT_SCHEMA = {
   },
 }
 
-log('Scout (Opus, low): sizing research against the approved spec...')
-const scout = await agent(
+if (!REUSE_RESEARCH) log('Scout (Opus, low): sizing research against the approved spec...')
+const scout = REUSE_RESEARCH ? null : await agent(
   `${CONTEXT}
 
 You are the RESEARCH SCOUT. Do a quick orienting pass over ${BUILD_DIR} (light Glob/Grep/Read — not the deep dive) and read the spec above. Decide the research slices actually needed to build what the spec says, and nothing else.
@@ -199,7 +220,7 @@ Do NOT pad to hit a number, and do NOT collapse below what the spec needs.`,
 )
 
 const slices = scout?.slices ?? []
-log(`Scout chose ${slices.length} slice(s): ${slices.map(s => s.key).join(', ')}`)
+if (!REUSE_RESEARCH) log(`Scout chose ${slices.length} slice(s): ${slices.map(s => s.key).join(', ')}`)
 
 const LIBRARIAN_SCHEMA = {
   type: 'object',
@@ -223,8 +244,8 @@ const LIBRARIAN_SCHEMA = {
   },
 }
 
-log('Librarian (Opus, low): mapping the repo before anything fans out...')
-const librarian = await agent(
+if (!REUSE_RESEARCH) log('Librarian (Opus, low): mapping the repo before anything fans out...')
+const librarian = REUSE_RESEARCH ? null : await agent(
   `${CONTEXT}
 
 ${KB_FORMAT}
@@ -250,7 +271,7 @@ ${JSON.stringify(slices, null, 2)}
 Everything you write is ADVISORY. Downstream agents must verify any load-bearing claim against raw source. Say so at the top of the digest.`,
   { label: 'librarian', phase: 'Research', agentType: 'Explore', schema: LIBRARIAN_SCHEMA, ...tierOpts(OPUS_MODEL, 'worker') }
 )
-log(`Librarian wrote ${librarian?.concepts?.length ?? 0} repo concept(s); digest at ${librarian?.repoDigestPath ?? 'unknown'}.`)
+if (!REUSE_RESEARCH) log(`Librarian wrote ${librarian?.concepts?.length ?? 0} repo concept(s); digest at ${librarian?.repoDigestPath ?? 'unknown'}.`)
 
 const RESEARCH_SCHEMA = {
   type: 'object',
@@ -267,7 +288,7 @@ const RESEARCH_SCHEMA = {
   },
 }
 
-const research = (await parallel(
+const research = REUSE_RESEARCH ? [] : (await parallel(
   slices.map(slice => () =>
     agent(
       `${CONTEXT}
@@ -292,7 +313,7 @@ Then write your findings to \`${KB_RESEARCH}/${slice.key}.md\` (run \`mkdir -p $
 )).filter(Boolean)
 
 const specConflicts = research.flatMap(r => r?.specConflicts ?? [])
-log(`Research complete: ${research.length}/${slices.length} slice(s) reported, ${specConflicts.length} spec conflict(s) raised.`)
+if (!REUSE_RESEARCH) log(`Research complete: ${research.length}/${slices.length} slice(s) reported, ${specConflicts.length} spec conflict(s) raised.`)
 
 const RECONCILE_SCHEMA = {
   type: 'object',
@@ -306,8 +327,8 @@ const RECONCILE_SCHEMA = {
   },
 }
 
-log('Reconciler (Opus, low): merging overlapping research, consolidating conflicts...')
-const reconciliation = await agent(
+if (!REUSE_RESEARCH) log('Reconciler (Opus, low): merging overlapping research, consolidating conflicts...')
+const reconciliation = REUSE_RESEARCH ? null : await agent(
   `${CONTEXT}
 
 ${KB_FORMAT}
@@ -326,7 +347,7 @@ Never gate the run: return your result even if you wrote zero reconciled files. 
 )
 
 const consolidatedConflicts = reconciliation?.specConflicts?.length ? reconciliation.specConflicts : specConflicts
-log(`Reconciler: ${reconciliation?.reconciledPaths?.length ?? 0} merged file(s), ${reconciliation?.disagreements?.length ?? 0} disagreement(s), ${consolidatedConflicts.length} spec conflict(s).`)
+if (!REUSE_RESEARCH) log(`Reconciler: ${reconciliation?.reconciledPaths?.length ?? 0} merged file(s), ${reconciliation?.disagreements?.length ?? 0} disagreement(s), ${consolidatedConflicts.length} spec conflict(s).`)
 
 const PLAN_SCHEMA = {
   type: 'object',
@@ -396,8 +417,17 @@ You are a SENIOR ARCHITECT turning an approved spec into an implementation plan.
 ## Step 1 — Walk the knowledge base
 Open \`${KB_INDEX}\`, then \`${KB_RESEARCH}/index.md\`. For each entry prefer the \`*-reconciled.md\` variant if one exists. Read progressively, following cross-links only when they add material context. Skim \`${KB_REPO}/index.md\` (advisory — verify load-bearing claims against raw source). Keep note of the paths you actually relied on; you will cite them in patternRefs.
 
-Structured research results:
-${JSON.stringify(research, null, 2)}
+${REUSE_RESEARCH
+  ? `**The knowledge base IS your research.** This run reused research a previous run already wrote
+to disk, so there are no in-memory structured results to hand you — the kb files under
+\`${KB_RESEARCH}/\` and \`${KB_REPO}/\` are the complete record, and walking them is not optional.
+
+Read \`${KB_RESEARCH}/index.md\` first and open every entry it lists (preferring \`*-reconciled.md\`
+where one exists). If that index is missing or lists nothing, say so plainly and plan only from
+what you can verify by reading the repo yourself — do NOT invent findings to fill the gap, and
+record the missing research as a risk in the plan.`
+  : `Structured research results:
+${JSON.stringify(research, null, 2)}`}
 
 ${consolidatedConflicts.length ? `## Conflicts between the approved spec and the actual codebase
 Research surfaced these. The spec was signed off BEFORE this research existed, so where the spec is factually wrong, plan against reality — but write an ADR for each such deviation, because the user approved the other thing:
@@ -897,6 +927,7 @@ allPassed is true ONLY if every verification command exited 0 AND no verified se
 return {
   workflowId: WID,
   researchSlices: slices.length,
+  researchReused: REUSE_RESEARCH,
   tasks: tasks.length,
   haikuTasks: haikuCount,
   opusTasks: opusCount,

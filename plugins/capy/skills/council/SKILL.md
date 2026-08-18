@@ -223,8 +223,34 @@ Always start here. Never assume.
 | `INTERVIEW_ACTIVE` | Resume the interview where it stopped. Read the interview log first; do not re-ask answered questions |
 | `SPEC_REVIEW` | A spec exists but was never approved. Re-present it (Step 5) |
 | `APPROVED` | Approved but the workflow never launched. Launch it (Step 6) |
-| `RESEARCH_ACTIVE` / `IMPLEMENT_ACTIVE` / `CLEANUP_ACTIVE` | A run is or was in flight. Check `/workflows`; if it died, resume (Step 7) |
+| `RESEARCH_ACTIVE` / `IMPLEMENT_ACTIVE` / `CLEANUP_ACTIVE` | A run is or was in flight. Check `/workflows`; if nothing is live, it died — go to **1a** |
 | `COMPLETE` | Finished — offer to start something new |
+
+### 1a — Recovering a dead run
+
+**`resumeFromRunId` only works inside the session that launched the run.** The harness's agent
+cache is scoped to that session, so if the session ended — closed terminal, crash, a different
+project — the runId in the checkpoint cannot reach it, and relaunching with it silently starts
+from scratch. Check honestly: if you are not in the session that owns the run, that path is gone.
+
+Disk, however, outlives sessions. Check what the dead run left behind:
+
+```
+Glob  {WORKFLOW_DIR}/kb/research/index.md
+```
+
+- **It exists** → the run got through reconciliation before dying. Read it to confirm it lists
+  concept files that actually exist, then relaunch (Step 6) with **`reuseResearch: true`**. The
+  workflow skips scout, librarian, the research fan-out and the reconciler, and the planner reads
+  the knowledge base off disk instead. That is roughly a quarter of a run's cost you do not pay
+  twice.
+- **It does not exist, or lists nothing** → research never completed. Relaunch normally, with no
+  `reuseResearch` flag. Do not pass the flag hoping for the best; a planner told to rely on a
+  knowledge base that is not there produces a plan built on nothing.
+
+Either way the spec is already approved and on disk, so **do not re-run the interview** and do not
+re-ask for sign-off. Tell the user what you found, what is being reused, and re-price the run with
+`--reuse-research` so the estimate reflects the shorter path.
 
 ---
 
@@ -503,8 +529,16 @@ Ask with `AskUserQuestion`:
 - If they approve while saying something that contradicts the spec, that is an edit, not an
   approval. Fix the spec and ask again.
 
-On approval, set `Current Phase: APPROVED`, mark the spec `Status: approved` with the timestamp,
-and write `CONFIG_DIR/capy/active-estimate.json` so the status line can track spend against what
+On approval, set `Current Phase: APPROVED` and mark the spec approved — but **write that status
+into the Phase 0.5 section only.** Phases 1, 2 and 3 stay `pending` until the workflow itself
+advances them. Stamping "approved" across every phase section is a real and observed failure: it
+makes the checkpoint unreadable as state, and Step 1 depends on reading it correctly to decide
+whether a run needs resuming, re-planning, or nothing at all.
+
+Also update Phase 0's status to `complete` — it is `in_progress` from Step 2 and nothing else
+sets it.
+
+Then write `CONFIG_DIR/capy/active-estimate.json` so the status line can track spend against what
 they agreed to:
 
 ```json
@@ -544,6 +578,10 @@ One call. It runs all three remaining phases in the background.
 />
 ```
 
+Add `"reuseResearch": true` **only** when Step 1a confirmed a usable `kb/research/index.md` from a
+dead run. It makes the workflow skip the entire research phase, so passing it when the knowledge
+base is absent or incomplete gives the planner nothing to plan from.
+
 - Every path absolute, with `~` expanded. `workflowDir` holds state; `buildDir` is where code changes.
 - Pass `spec` as the **full text**, not a summary. Every agent in the run reads it; a summary means
   they are bound to your paraphrase instead of what the user approved.
@@ -578,9 +616,17 @@ When the `<task-notification>` arrives:
 6. Mention `specConflicts` if research found the spec was wrong about the codebase. That is
    feedback on the interview, and worth knowing.
 
-**If the run died mid-flight** (a phase is `*_ACTIVE` but `/workflows` shows nothing live):
-relaunch with `Workflow({scriptPath, resumeFromRunId: "<runId from checkpoint>"})`. Unchanged
-`agent()` calls return cached results instantly; only the failed and subsequent calls re-run.
+**If the run died mid-flight** (a phase is `*_ACTIVE` but `/workflows` shows nothing live), how you
+recover depends on whether the launching session is still alive:
+
+- **Same session** — relaunch with `Workflow({scriptPath, resumeFromRunId: "<runId from checkpoint>"})`.
+  Unchanged `agent()` calls return cached results instantly; only the failed and subsequent calls
+  re-run.
+- **Session is gone** — `resumeFromRunId` cannot help you; that cache does not cross sessions. Go
+  to Step 1a and recover from the knowledge base on disk instead.
+
+Do not offer the runId path without checking which case you are in. It fails quietly, by starting
+over at full price, which is the worst way for it to fail.
 
 ---
 

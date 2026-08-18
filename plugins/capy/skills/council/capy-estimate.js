@@ -84,6 +84,10 @@ const STAGES = [
 
 const RATES = { haiku: HAIKU_RATES, opus: OPUS_RATES };
 
+// Stages skipped when a run reuses research a previous run left on disk.
+// Everything from the planner onward still runs.
+const RESEARCH_STAGES = new Set(['scout', 'librarian', 'research', 'reconcile']);
+
 // Spread of the range around the point estimate. Agent token use is genuinely
 // high-variance — a task that needs three files read costs a fraction of one
 // that needs thirty — so a single number would be false precision.
@@ -147,7 +151,8 @@ function normalizeShape(shape) {
   const slices = Math.max(0, Math.round(Number(shape.slices) || 0));
   const tasks = Math.max(0, Math.round(Number(shape.tasks) || 0));
   const haikuTasks = Math.min(tasks, Math.max(0, Math.round(Number(shape.haikuTasks) || 0)));
-  return { slices, tasks, haikuTasks };
+  const reuseResearch = shape.reuseResearch === true || shape.reuseResearch === 'true';
+  return { slices, tasks, haikuTasks, reuseResearch };
 }
 
 function pointEstimate(shape) {
@@ -157,6 +162,7 @@ function pointEstimate(shape) {
   let agents = 0;
 
   for (const stage of STAGES) {
+    if (shape.reuseResearch && RESEARCH_STAGES.has(stage.key)) continue;
     const n = Math.max(0, stage.count(shape));
     if (!n) continue;
     agents += n;
@@ -230,8 +236,10 @@ function estimate(shape, opts = {}) {
 // ---------------------------------------------------------------------------
 function renderEstimate(e) {
   const L = [];
-  const { slices, tasks, haikuTasks } = e.shape;
-  L.push(`Projected run shape: ${slices} research slice(s), ${tasks} task(s) (${haikuTasks} haiku-tier), ${e.agents} agents total`);
+  const { slices, tasks, haikuTasks, reuseResearch } = e.shape;
+  L.push(reuseResearch
+    ? `Projected run shape: research REUSED from disk (scout, librarian, ${slices} slice(s) and reconciler all skipped), ${tasks} task(s) (${haikuTasks} haiku-tier), ${e.agents} agents total`
+    : `Projected run shape: ${slices} research slice(s), ${tasks} task(s) (${haikuTasks} haiku-tier), ${e.agents} agents total`);
   L.push('');
   L.push(`  Estimated cost   ${formatMoney(e.blended)}   (range ${formatMoney(e.low)} – ${formatMoney(e.high)})`);
 
@@ -297,9 +305,10 @@ function main() {
       slices: a.slices,
       tasks: a.tasks,
       haikuTasks: a['haiku-tasks'] ?? a.haikuTasks ?? 0,
+      reuseResearch: a['reuse-research'] ?? a.reuseResearch ?? false,
     };
     if (!shape.slices || !shape.tasks) {
-      process.stderr.write('usage: node capy-estimate.js estimate --slices N --tasks N [--haiku-tasks N] [--json]\n');
+      process.stderr.write('usage: node capy-estimate.js estimate --slices N --tasks N [--haiku-tasks N] [--reuse-research] [--json]\n');
       process.exit(2);
     }
     const result = estimate(shape, { calibration: calibrationFrom(loadHistory(historyPath)) });
